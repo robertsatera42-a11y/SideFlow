@@ -1,0 +1,8 @@
+namespace Tasklist.App.Plugins;
+
+public sealed class PluginEventMessage
+{
+    public string JsonRpc { get; set; } = "2.0";
+    public string Method { get; set; } = string.Empty;
+    public object? Params { get; set; }
+}

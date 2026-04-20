@@ -1,0 +1,13 @@
+{
+  "id": "codex-notifier",
+  "name": "Codex Notifier",
+  "version": "1.0.0",
+  "targetApp": "codex",
+  "permissions": [
+    "tasks.write",
+    "notifications.send",
+    "actions.register"
+  ],
+  "entrypoint": "CodexNotifier.exe",
+  "minHostVersion": "1.0.0"
+}

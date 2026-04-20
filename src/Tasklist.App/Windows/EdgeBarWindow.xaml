@@ -1,0 +1,32 @@
+<Window x:Class="Tasklist.App.Windows.EdgeBarWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tasklist Edge Bar"
+        Width="35"
+        Height="60"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Topmost="True">
+    <Border x:Name="RootBorder"
+            Background="#FACC15"
+            BorderBrush="#FACC15"
+            BorderThickness="4"
+            CornerRadius="12,0,0,12">
+        <Grid>
+            <TextBlock x:Name="TabLabel"
+                       Text="TASKS"
+                       FontSize="10"
+                       FontWeight="Bold"
+                       Foreground="#374151"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center">
+                        <TextBlock.LayoutTransform>
+                    <RotateTransform x:Name="TabRotateTransform" Angle="-90" />
+                </TextBlock.LayoutTransform>
+            </TextBlock>
+        </Grid>
+    </Border>
+</Window>
