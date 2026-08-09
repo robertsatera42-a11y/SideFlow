@@ -7,7 +7,7 @@ namespace Tasklist.App.ViewModels;
 
 public sealed class TaskPanelViewModel : ObservableObject
 {
-    private const int TasksPerPage = 7;
+    private const int TasksPerPage = 4;
 
     private readonly ITaskRepository _taskRepository;
     private readonly IPluginCatalog _pluginCatalog;
@@ -17,9 +17,9 @@ public sealed class TaskPanelViewModel : ObservableObject
     private ProjectOptionViewModel? _selectedProject;
     private TaskItemViewModel? _selectedTask;
     private PriorityOptionViewModel? _selectedNewTaskPriority;
-    private TaskSortOptionViewModel? _selectedSortOption;
     private string _newTaskTitle = string.Empty;
     private DateTime? _newTaskDeadline;
+    private bool _isAddTaskOptionsOpen;
     private string _newProjectName = string.Empty;
     private string _editTitle = string.Empty;
     private string _editNotes = string.Empty;
@@ -30,6 +30,9 @@ public sealed class TaskPanelViewModel : ObservableObject
     private int _currentPage = 1;
     private int _totalPages = 1;
     private int _totalTaskCount;
+    private TaskSortMode _selectedSortMode = TaskSortMode.Deadline;
+    private bool _deadlineSortDescending;
+    private bool _prioritySortDescending = true;
 
     public TaskPanelViewModel(
         ITaskRepository taskRepository,
@@ -48,14 +51,8 @@ public sealed class TaskPanelViewModel : ObservableObject
             new PriorityOptionViewModel(TaskPriority.Medium, "medium"),
             new PriorityOptionViewModel(TaskPriority.High, "high")
         };
-        SortOptions = new[]
-        {
-            new TaskSortOptionViewModel(TaskSortMode.Priority, "Sort by priority"),
-            new TaskSortOptionViewModel(TaskSortMode.Deadline, "Sort by deadline")
-        };
 
         _selectedNewTaskPriority = PriorityOptions.First(option => option.Value == TaskPriority.Medium);
-        _selectedSortOption = SortOptions.First(option => option.Value == TaskSortMode.Deadline);
 
         AddTaskCommand = new AsyncRelayCommand(AddTaskAsync, () => !string.IsNullOrWhiteSpace(NewTaskTitle) && SelectedProject is not null);
         AddProjectCommand = new AsyncRelayCommand(AddProjectAsync, () => !string.IsNullOrWhiteSpace(NewProjectName));
@@ -64,6 +61,8 @@ public sealed class TaskPanelViewModel : ObservableObject
         RemoveTaskCommand = new AsyncRelayCommand<TaskItemViewModel>(RemoveTaskAsync);
         PreviousPageCommand = new AsyncRelayCommand(GoToPreviousPageAsync, () => CanGoPrevious);
         NextPageCommand = new AsyncRelayCommand(GoToNextPageAsync, () => CanGoNext);
+        SelectNewTaskPriorityCommand = new RelayCommand(SelectNewTaskPriority);
+        ChangeSortCommand = new RelayCommand(ChangeSort);
         InvokeQuickActionCommand = new RelayCommand(action =>
         {
             if (action is QuickActionViewModel quickAction)
@@ -84,8 +83,6 @@ public sealed class TaskPanelViewModel : ObservableObject
     public ObservableCollection<QuickActionViewModel> QuickActions { get; } = new();
 
     public IReadOnlyList<PriorityOptionViewModel> PriorityOptions { get; }
-
-    public IReadOnlyList<TaskSortOptionViewModel> SortOptions { get; }
 
     public ProjectOptionViewModel? SelectedProject
     {
@@ -131,20 +128,20 @@ public sealed class TaskPanelViewModel : ObservableObject
         set => SetProperty(ref _newTaskDeadline, value);
     }
 
+    public bool IsAddTaskOptionsOpen
+    {
+        get => _isAddTaskOptionsOpen;
+        set => SetProperty(ref _isAddTaskOptionsOpen, value);
+    }
+
     public PriorityOptionViewModel? SelectedNewTaskPriority
     {
         get => _selectedNewTaskPriority;
-        set => SetProperty(ref _selectedNewTaskPriority, value);
-    }
-
-    public TaskSortOptionViewModel? SelectedSortOption
-    {
-        get => _selectedSortOption;
         set
         {
-            if (SetProperty(ref _selectedSortOption, value))
+            if (SetProperty(ref _selectedNewTaskPriority, value))
             {
-                QueuePageReload(1);
+                NotifyNewTaskPrioritySelectionChanged();
             }
         }
     }
@@ -233,6 +230,20 @@ public sealed class TaskPanelViewModel : ObservableObject
         private set => SetProperty(ref _totalTaskCount, value);
     }
 
+    public bool IsLowPrioritySelected => SelectedNewTaskPriority?.Value == TaskPriority.Low;
+
+    public bool IsMediumPrioritySelected => SelectedNewTaskPriority?.Value == TaskPriority.Medium;
+
+    public bool IsHighPrioritySelected => SelectedNewTaskPriority?.Value == TaskPriority.High;
+
+    public bool IsDeadlineSortSelected => _selectedSortMode == TaskSortMode.Deadline;
+
+    public bool IsPrioritySortSelected => _selectedSortMode == TaskSortMode.Priority;
+
+    public string DeadlineSortLabel => BuildSortLabel("Deadline", !_deadlineSortDescending ? "\u2191" : "\u2193", IsDeadlineSortSelected);
+
+    public string PrioritySortLabel => BuildSortLabel("Priority", !_prioritySortDescending ? "\u2191" : "\u2193", IsPrioritySortSelected);
+
     public string PageIndicator => $"Page {CurrentPage} of {TotalPages}";
 
     public bool CanGoPrevious => CurrentPage > 1;
@@ -252,6 +263,10 @@ public sealed class TaskPanelViewModel : ObservableObject
     public AsyncRelayCommand PreviousPageCommand { get; }
 
     public AsyncRelayCommand NextPageCommand { get; }
+
+    public RelayCommand SelectNewTaskPriorityCommand { get; }
+
+    public RelayCommand ChangeSortCommand { get; }
 
     public RelayCommand InvokeQuickActionCommand { get; }
 
@@ -286,6 +301,7 @@ public sealed class TaskPanelViewModel : ObservableObject
         NewTaskTitle = string.Empty;
         NewTaskDeadline = null;
         SelectedNewTaskPriority = PriorityOptions.First(option => option.Value == TaskPriority.Medium);
+        IsAddTaskOptionsOpen = false;
         StatusMessage = "Task created";
         await LoadPageAsync(CurrentPage);
     }
@@ -358,7 +374,7 @@ public sealed class TaskPanelViewModel : ObservableObject
         {
             await _taskRepository.DeleteTaskAsync(task.Id);
             ApplyLocalDeletion(task);
-            _notificationService.ShowNotification("Tasklist", "Task removed");
+            _notificationService.ShowNotification(AppIdentity.Name, "Task removed");
             StatusMessage = "Task removed";
 
             var targetPage = VisibleTasks.Count == 0 && CurrentPage > 1
@@ -374,7 +390,7 @@ public sealed class TaskPanelViewModel : ObservableObject
                 task.IsMarkedForRemoval = false;
             }
 
-            _notificationService.ShowNotification("Tasklist", $"Task removal failed: {exception.Message}");
+            _notificationService.ShowNotification(AppIdentity.Name, $"Task removal failed: {exception.Message}");
             StatusMessage = "Task removal failed";
         }
     }
@@ -418,7 +434,8 @@ public sealed class TaskPanelViewModel : ObservableObject
         var pagedTasks = await _taskRepository.GetPagedTasksAsync(
             page,
             TasksPerPage,
-            SelectedSortOption?.Value ?? TaskSortMode.Deadline);
+            _selectedSortMode,
+            GetSelectedSortDirection());
 
         App.Current.Dispatcher.Invoke(() =>
         {
@@ -465,7 +482,7 @@ public sealed class TaskPanelViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            _notificationService.ShowNotification("Tasklist", $"Task load failed: {exception.Message}");
+            _notificationService.ShowNotification(AppIdentity.Name, $"Task load failed: {exception.Message}");
             StatusMessage = "Task load failed";
         }
     }
@@ -479,6 +496,47 @@ public sealed class TaskPanelViewModel : ObservableObject
         }
 
         QuickActions.Add(new QuickActionViewModel(action));
+    }
+
+    private void SelectNewTaskPriority(object? parameter)
+    {
+        if (parameter is not string priorityName
+            || !Enum.TryParse<TaskPriority>(priorityName, ignoreCase: true, out var priority))
+        {
+            return;
+        }
+
+        SelectedNewTaskPriority = PriorityOptions.FirstOrDefault(option => option.Value == priority)
+            ?? SelectedNewTaskPriority;
+    }
+
+    private void ChangeSort(object? parameter)
+    {
+        if (parameter is not string sortModeName
+            || !Enum.TryParse<TaskSortMode>(sortModeName, ignoreCase: true, out var sortMode))
+        {
+            return;
+        }
+
+        if (_selectedSortMode == sortMode)
+        {
+            switch (sortMode)
+            {
+                case TaskSortMode.Priority:
+                    _prioritySortDescending = !_prioritySortDescending;
+                    break;
+                default:
+                    _deadlineSortDescending = !_deadlineSortDescending;
+                    break;
+            }
+        }
+        else
+        {
+            _selectedSortMode = sortMode;
+        }
+
+        NotifySortStateChanged();
+        QueuePageReload(1);
     }
 
     private void SyncSelectedTaskEditor()
@@ -526,6 +584,30 @@ public sealed class TaskPanelViewModel : ObservableObject
         ((AsyncRelayCommand)NextPageCommand).RaiseCanExecuteChanged();
     }
 
+    private void NotifyNewTaskPrioritySelectionChanged()
+    {
+        OnPropertyChanged(nameof(IsLowPrioritySelected));
+        OnPropertyChanged(nameof(IsMediumPrioritySelected));
+        OnPropertyChanged(nameof(IsHighPrioritySelected));
+    }
+
+    private void NotifySortStateChanged()
+    {
+        OnPropertyChanged(nameof(IsDeadlineSortSelected));
+        OnPropertyChanged(nameof(IsPrioritySortSelected));
+        OnPropertyChanged(nameof(DeadlineSortLabel));
+        OnPropertyChanged(nameof(PrioritySortLabel));
+    }
+
+    private TaskSortDirection GetSelectedSortDirection()
+    {
+        return _selectedSortMode switch
+        {
+            TaskSortMode.Priority => _prioritySortDescending ? TaskSortDirection.Descending : TaskSortDirection.Ascending,
+            _ => _deadlineSortDescending ? TaskSortDirection.Descending : TaskSortDirection.Ascending
+        };
+    }
+
     private static string GenerateProjectColor(int seed)
     {
         var palette = new[]
@@ -539,5 +621,10 @@ public sealed class TaskPanelViewModel : ObservableObject
         };
 
         return palette[Math.Abs(seed) % palette.Length];
+    }
+
+    private static string BuildSortLabel(string baseLabel, string arrow, bool isSelected)
+    {
+        return isSelected ? $"{baseLabel} {arrow}" : baseLabel;
     }
 }

@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Tasklist.App.Models;
+using Tasklist.App.Services.Sync;
 
 namespace Tasklist.App.Services;
 
@@ -7,11 +8,16 @@ public sealed class TaskRepository : ITaskRepository
 {
     private readonly ISqliteConnectionFactory _connectionFactory;
     private readonly IAppEventHub _eventHub;
+    private readonly SyncStateService _syncState;
 
-    public TaskRepository(ISqliteConnectionFactory connectionFactory, IAppEventHub eventHub)
+    public TaskRepository(
+        ISqliteConnectionFactory connectionFactory,
+        IAppEventHub eventHub,
+        SyncStateService syncState)
     {
         _connectionFactory = connectionFactory;
         _eventHub = eventHub;
+        _syncState = syncState;
     }
 
     public async Task<IReadOnlyList<Project>> GetProjectsAsync()
@@ -24,8 +30,9 @@ public sealed class TaskRepository : ITaskRepository
         var command = connection.CreateCommand();
         command.CommandText =
             """
-            SELECT Id, Name, Color, SortOrder, CreatedAt
+            SELECT Id, Name, Color, SortOrder, CreatedAt, COALESCE(UpdatedAt, CreatedAt), DeletedAt, SyncRevision, UpdatedByDeviceId
             FROM Projects
+            WHERE DeletedAt IS NULL
             ORDER BY SortOrder, Name;
             """;
 
@@ -38,7 +45,11 @@ public sealed class TaskRepository : ITaskRepository
                 Name = reader.GetString(1),
                 Color = reader.GetString(2),
                 SortOrder = reader.GetInt32(3),
-                CreatedAt = DateTimeOffset.Parse(reader.GetString(4))
+                CreatedAt = DateTimeOffset.Parse(reader.GetString(4)),
+                UpdatedAt = DateTimeOffset.Parse(reader.GetString(5)),
+                DeletedAt = reader.IsDBNull(6) ? null : DateTimeOffset.Parse(reader.GetString(6)),
+                SyncRevision = reader.GetInt64(7),
+                UpdatedByDeviceId = reader.GetString(8)
             });
         }
 
@@ -52,25 +63,40 @@ public sealed class TaskRepository : ITaskRepository
             throw new InvalidOperationException("Project name is required.");
         }
 
+        project.Name = project.Name.Trim();
+        project.UpdatedAt = DateTimeOffset.UtcNow;
+        project.CreatedAt = project.CreatedAt == default ? project.UpdatedAt : project.CreatedAt;
+        project.DeletedAt = null;
+        project.SyncRevision = await _syncState.GetNextRevisionAsync();
+        project.UpdatedByDeviceId = await _syncState.GetLocalDeviceIdAsync();
+
         await using var connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
 
         var command = connection.CreateCommand();
         command.CommandText =
             """
-            INSERT INTO Projects (Id, Name, Color, SortOrder, CreatedAt)
-            VALUES ($id, $name, $color, $sortOrder, $createdAt)
+            INSERT INTO Projects (Id, Name, Color, SortOrder, CreatedAt, UpdatedAt, DeletedAt, SyncRevision, UpdatedByDeviceId)
+            VALUES ($id, $name, $color, $sortOrder, $createdAt, $updatedAt, $deletedAt, $syncRevision, $updatedByDeviceId)
             ON CONFLICT(Id) DO UPDATE SET
                 Name = excluded.Name,
                 Color = excluded.Color,
-                SortOrder = excluded.SortOrder;
+                SortOrder = excluded.SortOrder,
+                UpdatedAt = excluded.UpdatedAt,
+                DeletedAt = excluded.DeletedAt,
+                SyncRevision = excluded.SyncRevision,
+                UpdatedByDeviceId = excluded.UpdatedByDeviceId;
             """;
 
         command.Parameters.AddWithValue("$id", project.Id.ToString());
-        command.Parameters.AddWithValue("$name", project.Name.Trim());
+        command.Parameters.AddWithValue("$name", project.Name);
         command.Parameters.AddWithValue("$color", project.Color);
         command.Parameters.AddWithValue("$sortOrder", project.SortOrder);
         command.Parameters.AddWithValue("$createdAt", project.CreatedAt.ToString("O"));
+        command.Parameters.AddWithValue("$updatedAt", project.UpdatedAt.ToString("O"));
+        command.Parameters.AddWithValue("$deletedAt", project.DeletedAt?.ToString("O") ?? (object)DBNull.Value);
+        command.Parameters.AddWithValue("$syncRevision", project.SyncRevision);
+        command.Parameters.AddWithValue("$updatedByDeviceId", project.UpdatedByDeviceId);
 
         await command.ExecuteNonQueryAsync();
         _eventHub.PublishTasksChanged();
@@ -78,7 +104,11 @@ public sealed class TaskRepository : ITaskRepository
         return project;
     }
 
-    public async Task<PagedTaskResult> GetPagedTasksAsync(int page, int limit, TaskSortMode sortMode)
+    public async Task<PagedTaskResult> GetPagedTasksAsync(
+        int page,
+        int limit,
+        TaskSortMode sortMode,
+        TaskSortDirection sortDirection = TaskSortDirection.Ascending)
     {
         var sanitizedLimit = Math.Clamp(limit, 1, 100);
         var sanitizedPage = Math.Max(1, page);
@@ -92,7 +122,7 @@ public sealed class TaskRepository : ITaskRepository
             """
             SELECT COUNT(*)
             FROM Tasks
-            WHERE Status = $status;
+            WHERE Status = $status AND DeletedAt IS NULL;
             """;
         countCommand.Parameters.AddWithValue("$status", (int)TaskItemStatus.Active);
 
@@ -101,14 +131,36 @@ public sealed class TaskRepository : ITaskRepository
         sanitizedPage = Math.Min(sanitizedPage, totalPages);
 
         var command = connection.CreateCommand();
-        var orderByClause = sortMode switch
+        var orderByClause = (sortMode, sortDirection) switch
         {
-            TaskSortMode.Priority =>
+            (TaskSortMode.Priority, TaskSortDirection.Ascending) =>
+                """
+                ORDER BY
+                    t.Priority ASC,
+                    CASE WHEN t.DueAt IS NULL THEN 1 ELSE 0 END,
+                    t.DueAt,
+                    p.SortOrder,
+                    p.Name,
+                    t.SortOrder,
+                    t.CreatedAt
+                """,
+            (TaskSortMode.Priority, _) =>
                 """
                 ORDER BY
                     t.Priority DESC,
                     CASE WHEN t.DueAt IS NULL THEN 1 ELSE 0 END,
                     t.DueAt,
+                    p.SortOrder,
+                    p.Name,
+                    t.SortOrder,
+                    t.CreatedAt
+                """,
+            (_, TaskSortDirection.Descending) =>
+                """
+                ORDER BY
+                    CASE WHEN t.DueAt IS NULL THEN 1 ELSE 0 END,
+                    t.DueAt DESC,
+                    t.Priority DESC,
                     p.SortOrder,
                     p.Name,
                     t.SortOrder,
@@ -140,10 +192,13 @@ public sealed class TaskRepository : ITaskRepository
                 t.DueAt,
                 t.CreatedAt,
                 t.UpdatedAt,
-                t.SortOrder
+                t.DeletedAt,
+                t.SortOrder,
+                t.SyncRevision,
+                t.UpdatedByDeviceId
             FROM Tasks t
             INNER JOIN Projects p ON p.Id = t.ProjectId
-            WHERE t.Status = $status
+            WHERE t.Status = $status AND t.DeletedAt IS NULL AND p.DeletedAt IS NULL
             {orderByClause}
             LIMIT $limit OFFSET $offset;
             """;
@@ -187,10 +242,13 @@ public sealed class TaskRepository : ITaskRepository
                 t.DueAt,
                 t.CreatedAt,
                 t.UpdatedAt,
-                t.SortOrder
+                t.DeletedAt,
+                t.SortOrder,
+                t.SyncRevision,
+                t.UpdatedByDeviceId
             FROM Tasks t
             INNER JOIN Projects p ON p.Id = t.ProjectId
-            WHERE t.Id = $id;
+            WHERE t.Id = $id AND t.DeletedAt IS NULL AND p.DeletedAt IS NULL;
             """;
         command.Parameters.AddWithValue("$id", taskId.ToString());
 
@@ -209,6 +267,9 @@ public sealed class TaskRepository : ITaskRepository
         task.Status = TaskItemStatus.Active;
         task.UpdatedAt = DateTimeOffset.UtcNow;
         task.CreatedAt = task.CreatedAt == default ? task.UpdatedAt : task.CreatedAt;
+        task.DeletedAt = null;
+        task.SyncRevision = await _syncState.GetNextRevisionAsync();
+        task.UpdatedByDeviceId = await _syncState.GetLocalDeviceIdAsync();
 
         if (task.SortOrder == 0)
         {
@@ -221,8 +282,8 @@ public sealed class TaskRepository : ITaskRepository
         var command = connection.CreateCommand();
         command.CommandText =
             """
-            INSERT INTO Tasks (Id, ProjectId, Title, Notes, Status, Priority, DueAt, CreatedAt, UpdatedAt, SortOrder)
-            VALUES ($id, $projectId, $title, $notes, $status, $priority, $dueAt, $createdAt, $updatedAt, $sortOrder)
+            INSERT INTO Tasks (Id, ProjectId, Title, Notes, Status, Priority, DueAt, CreatedAt, UpdatedAt, DeletedAt, SortOrder, SyncRevision, UpdatedByDeviceId)
+            VALUES ($id, $projectId, $title, $notes, $status, $priority, $dueAt, $createdAt, $updatedAt, $deletedAt, $sortOrder, $syncRevision, $updatedByDeviceId)
             ON CONFLICT(Id) DO UPDATE SET
                 ProjectId = excluded.ProjectId,
                 Title = excluded.Title,
@@ -231,7 +292,10 @@ public sealed class TaskRepository : ITaskRepository
                 Priority = excluded.Priority,
                 DueAt = excluded.DueAt,
                 UpdatedAt = excluded.UpdatedAt,
-                SortOrder = excluded.SortOrder;
+                DeletedAt = excluded.DeletedAt,
+                SortOrder = excluded.SortOrder,
+                SyncRevision = excluded.SyncRevision,
+                UpdatedByDeviceId = excluded.UpdatedByDeviceId;
             """;
 
         command.Parameters.AddWithValue("$id", task.Id.ToString());
@@ -243,7 +307,10 @@ public sealed class TaskRepository : ITaskRepository
         command.Parameters.AddWithValue("$dueAt", task.DueAt?.ToString("O") ?? (object)DBNull.Value);
         command.Parameters.AddWithValue("$createdAt", task.CreatedAt.ToString("O"));
         command.Parameters.AddWithValue("$updatedAt", task.UpdatedAt.ToString("O"));
+        command.Parameters.AddWithValue("$deletedAt", task.DeletedAt?.ToString("O") ?? (object)DBNull.Value);
         command.Parameters.AddWithValue("$sortOrder", task.SortOrder);
+        command.Parameters.AddWithValue("$syncRevision", task.SyncRevision);
+        command.Parameters.AddWithValue("$updatedByDeviceId", task.UpdatedByDeviceId);
 
         await command.ExecuteNonQueryAsync();
         _eventHub.PublishTasksChanged();
@@ -253,12 +320,28 @@ public sealed class TaskRepository : ITaskRepository
 
     public async Task DeleteTaskAsync(Guid taskId)
     {
+        var updatedAt = DateTimeOffset.UtcNow;
+        var revision = await _syncState.GetNextRevisionAsync();
+        var deviceId = await _syncState.GetLocalDeviceIdAsync();
+
         await using var connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
 
         var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM Tasks WHERE Id = $id;";
+        command.CommandText =
+            """
+            UPDATE Tasks
+            SET DeletedAt = $deletedAt,
+                UpdatedAt = $updatedAt,
+                SyncRevision = $syncRevision,
+                UpdatedByDeviceId = $updatedByDeviceId
+            WHERE Id = $id AND DeletedAt IS NULL;
+            """;
         command.Parameters.AddWithValue("$id", taskId.ToString());
+        command.Parameters.AddWithValue("$deletedAt", updatedAt.ToString("O"));
+        command.Parameters.AddWithValue("$updatedAt", updatedAt.ToString("O"));
+        command.Parameters.AddWithValue("$syncRevision", revision);
+        command.Parameters.AddWithValue("$updatedByDeviceId", deviceId);
         await command.ExecuteNonQueryAsync();
 
         _eventHub.PublishTasksChanged();
@@ -274,7 +357,7 @@ public sealed class TaskRepository : ITaskRepository
             """
             SELECT COALESCE(MAX(SortOrder), 0) + 1
             FROM Tasks
-            WHERE ProjectId = $projectId;
+            WHERE ProjectId = $projectId AND DeletedAt IS NULL;
             """;
         command.Parameters.AddWithValue("$projectId", projectId.ToString());
 
@@ -296,7 +379,10 @@ public sealed class TaskRepository : ITaskRepository
             DueAt = reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8)),
             CreatedAt = DateTimeOffset.Parse(reader.GetString(9)),
             UpdatedAt = DateTimeOffset.Parse(reader.GetString(10)),
-            SortOrder = reader.GetInt32(11)
+            DeletedAt = reader.IsDBNull(11) ? null : DateTimeOffset.Parse(reader.GetString(11)),
+            SortOrder = reader.GetInt32(12),
+            SyncRevision = reader.GetInt64(13),
+            UpdatedByDeviceId = reader.GetString(14)
         };
     }
 }

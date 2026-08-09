@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using Tasklist.App.Models;
 using Tasklist.App.Services;
 
@@ -125,6 +126,23 @@ public partial class TaskPanelWindow : Window
     private void CloseButton_OnClick(object sender, RoutedEventArgs e)
     {
         CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void AddTaskOptionsPopup_OnOpened(object sender, EventArgs e)
+    {
+        AddTaskOptionsPanel.Opacity = 0;
+        AddTaskOptionsPanelTranslateTransform.Y = -4;
+
+        var duration = TimeSpan.FromMilliseconds(150);
+        var easing = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+
+        AddTaskOptionsPanel.BeginAnimation(
+            OpacityProperty,
+            new DoubleAnimation(0, 1, duration) { EasingFunction = easing });
+
+        AddTaskOptionsPanelTranslateTransform.BeginAnimation(
+            System.Windows.Media.TranslateTransform.YProperty,
+            new DoubleAnimation(-4, 0, duration) { EasingFunction = easing });
     }
 
     private void InstallPluginButton_OnClick(object sender, RoutedEventArgs e)

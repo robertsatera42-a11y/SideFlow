@@ -2,6 +2,7 @@ using System.Windows;
 using Microsoft.Win32;
 using Tasklist.App.Models;
 using Tasklist.App.Services;
+using Tasklist.App.Services.Sync;
 using Tasklist.App.ViewModels;
 using Tasklist.App.Windows;
 
@@ -17,6 +18,9 @@ public sealed class Bootstrapper : IAsyncDisposable
 
     private readonly SqliteConnectionFactory _connectionFactory;
     private readonly DatabaseInitializer _databaseInitializer;
+    private readonly SyncStateService _syncStateService;
+    private readonly SyncDataService _syncDataService;
+    private readonly SyncHostService _syncHostService;
     private readonly TaskRepository _taskRepository;
     private readonly SettingsService _settingsService;
     private readonly PluginCatalogService _pluginCatalogService;
@@ -35,7 +39,10 @@ public sealed class Bootstrapper : IAsyncDisposable
     {
         _connectionFactory = new SqliteConnectionFactory(_appPaths);
         _databaseInitializer = new DatabaseInitializer(_connectionFactory);
-        _taskRepository = new TaskRepository(_connectionFactory, _eventHub);
+        _syncStateService = new SyncStateService(_connectionFactory);
+        _syncDataService = new SyncDataService(_connectionFactory, _eventHub, _syncStateService);
+        _syncHostService = new SyncHostService(_syncStateService, _syncDataService, _notificationService);
+        _taskRepository = new TaskRepository(_connectionFactory, _eventHub, _syncStateService);
         _settingsService = new SettingsService(_connectionFactory, _startupService, _eventHub);
         _pluginCatalogService = new PluginCatalogService(_appPaths, _connectionFactory, _eventHub);
         _trayIconService = new TrayIconService(_notificationService);
@@ -46,6 +53,7 @@ public sealed class Bootstrapper : IAsyncDisposable
     {
         _appPaths.EnsureCreated();
         await _databaseInitializer.InitializeAsync();
+        await _syncStateService.EnsureInitializedAsync();
         _settings = await _settingsService.GetSettingsAsync();
 
         var settingsAdjusted = false;
@@ -70,7 +78,7 @@ public sealed class Bootstrapper : IAsyncDisposable
 
         _edgeBarViewModel = new EdgeBarViewModel(_taskRepository, _eventHub);
         _taskPanelViewModel = new TaskPanelViewModel(_taskRepository, _pluginCatalogService, _eventHub, _notificationService);
-        _settingsViewModel = new SettingsViewModel(_settingsService);
+        _settingsViewModel = new SettingsViewModel(_settingsService, _syncHostService);
 
         _edgeBarWindow = new EdgeBarWindow(_windowPlacementService) { DataContext = _edgeBarViewModel };
         _taskPanelWindow = new TaskPanelWindow(_windowPlacementService) { DataContext = _taskPanelViewModel };
@@ -97,11 +105,13 @@ public sealed class Bootstrapper : IAsyncDisposable
         await _taskPanelViewModel.InitializeAsync();
         await ShowLaunchExperienceAsync();
         await _pluginHostService.StartAsync();
+        await _syncHostService.StartAsync();
     }
 
     public async ValueTask DisposeAsync()
     {
         _trayIconService.Dispose();
+        await _syncHostService.DisposeAsync();
         await _pluginHostService.DisposeAsync();
         _notificationService.Dispose();
     }
@@ -199,7 +209,7 @@ public sealed class Bootstrapper : IAsyncDisposable
 
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Install Tasklist Plugin",
+            Title = $"Install {AppIdentity.Name} Plugin",
             Filter = "Plugin packages (*.zip;*.taskplugin)|*.zip;*.taskplugin|All files (*.*)|*.*"
         };
 
@@ -212,12 +222,12 @@ public sealed class Bootstrapper : IAsyncDisposable
         {
             var installed = await _pluginCatalogService.InstallPluginAsync(dialog.FileName);
             await _pluginHostService.StartInstalledPluginAsync(installed);
-            _notificationService.ShowNotification("Tasklist", $"Installed plugin '{installed.Name}'.");
+            _notificationService.ShowNotification(AppIdentity.Name, $"Installed plugin '{installed.Name}'.");
             await _taskPanelViewModel.InitializeAsync();
         }
         catch (Exception exception)
         {
-            _notificationService.ShowNotification("Tasklist", $"Plugin install failed: {exception.Message}");
+            _notificationService.ShowNotification(AppIdentity.Name, $"Plugin install failed: {exception.Message}");
         }
     }
 

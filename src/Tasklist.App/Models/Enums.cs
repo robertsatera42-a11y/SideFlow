@@ -30,3 +30,9 @@ public enum TaskSortMode
     Priority = 0,
     Deadline = 1
 }
+
+public enum TaskSortDirection
+{
+    Ascending = 0,
+    Descending = 1
+}

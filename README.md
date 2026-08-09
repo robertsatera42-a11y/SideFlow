@@ -14,14 +14,45 @@ Tasklist is a Windows-first desktop task app with a persistent edge bar. The bar
 
 ## Project structure
 
-- [Tasklist.sln](/C:/Users/rober/OneDrive/Plocha/Tasklist/Tasklist.sln)
-- [src/Tasklist.App](/C:/Users/rober/OneDrive/Plocha/Tasklist/src/Tasklist.App)
-- [docs/PLUGIN-SDK.md](/C:/Users/rober/OneDrive/Plocha/Tasklist/docs/PLUGIN-SDK.md)
-- [examples/CodexNotifierPlugin](/C:/Users/rober/OneDrive/Plocha/Tasklist/examples/CodexNotifierPlugin)
+- [Tasklist.sln](Tasklist.sln)
+- [src/Tasklist.App](src/Tasklist.App)
+- [docs/BUILDING-SIDEFLOW.md](docs/BUILDING-SIDEFLOW.md)
+- [docs/PLUGIN-SDK.md](docs/PLUGIN-SDK.md)
+- [examples/CodexNotifierPlugin](examples/CodexNotifierPlugin)
 
-## Build notes
+## Building and Running the Project
 
-This repo is set up for `.NET 8` + `WPF` on Windows. The current machine does not have the `dotnet` SDK available on `PATH`, so the app structure and source have been implemented but not compiled in this environment yet.
+1.  **Install the .NET 8 SDK:**
+    Download and install the .NET 8 SDK from [the official .NET website](https://dotnet.microsoft.com/download/dotnet/8.0).
+
+2.  **Navigate to the project directory:**
+    Open a terminal or command prompt and navigate to the root directory of the project.
+
+3.  **Restore dependencies:**
+    Run the following command to restore the necessary NuGet packages:
+    ```bash
+    dotnet restore
+    ```
+
+4.  **Build the project:**
+    Run the following command to build the application:
+    ```bash
+    dotnet build
+    ```
+
+5.  **Run the project:**
+    Run the following command to start the application:
+    ```bash
+    dotnet run --project src/Tasklist.App/Tasklist.App.csproj
+    ```
+
+6.  **Build a distributable `SideFlow.exe`:**
+    Run the packaging script from the repository root:
+    ```powershell
+    powershell -ExecutionPolicy Bypass -File .\publish-sideflow.ps1
+    ```
+    This creates `publish\SideFlow-win-x64\SideFlow.exe` and `publish\SideFlow-win-x64.zip`.
+    You can then upload the zip to GitHub Releases manually if you want other people to download a ready-made build.
 
 ## Next recommended steps
 

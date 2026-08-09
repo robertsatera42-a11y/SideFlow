@@ -253,7 +253,7 @@ public sealed class PluginHostService : IAsyncDisposable
             : plugin.Name;
         var message = request.Params.TryGetProperty("message", out var messageElement)
             ? messageElement.GetString()
-            : "Tasklist update";
+            : $"{AppIdentity.Name} update";
         var payload = request.Params.TryGetProperty("payload", out var payloadElement)
             ? payloadElement.GetRawText()
             : null;

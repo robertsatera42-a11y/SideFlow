@@ -43,5 +43,8 @@ public sealed class TaskItem
     }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? DeletedAt { get; set; }
     public int SortOrder { get; set; }
+    public long SyncRevision { get; set; }
+    public string UpdatedByDeviceId { get; set; } = string.Empty;
 }

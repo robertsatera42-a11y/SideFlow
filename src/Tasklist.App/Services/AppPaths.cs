@@ -6,12 +6,10 @@ public sealed class AppPaths
 {
     public AppPaths()
     {
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Tasklist");
+        var root = ResolveRootDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 
         RootDirectory = root;
-        DatabasePath = Path.Combine(root, "tasklist.db");
+        DatabasePath = ResolveDatabasePath(root);
         PluginsDirectory = Path.Combine(root, "Plugins");
         PackagesDirectory = Path.Combine(root, "Packages");
     }
@@ -29,5 +27,47 @@ public sealed class AppPaths
         Directory.CreateDirectory(RootDirectory);
         Directory.CreateDirectory(PluginsDirectory);
         Directory.CreateDirectory(PackagesDirectory);
+    }
+
+    private static string ResolveRootDirectory(string localAppDataPath)
+    {
+        var currentRoot = Path.Combine(localAppDataPath, AppIdentity.Name);
+        var legacyRoot = Path.Combine(localAppDataPath, AppIdentity.LegacyName);
+
+        if (!Directory.Exists(currentRoot) && Directory.Exists(legacyRoot))
+        {
+            CopyDirectory(legacyRoot, currentRoot);
+        }
+
+        return currentRoot;
+    }
+
+    private static string ResolveDatabasePath(string rootDirectory)
+    {
+        var currentDatabasePath = Path.Combine(rootDirectory, AppIdentity.DatabaseFileName);
+        if (File.Exists(currentDatabasePath))
+        {
+            return currentDatabasePath;
+        }
+
+        var legacyDatabasePath = Path.Combine(rootDirectory, AppIdentity.LegacyDatabaseFileName);
+        return File.Exists(legacyDatabasePath) ? legacyDatabasePath : currentDatabasePath;
+    }
+
+    private static void CopyDirectory(string sourceDirectory, string destinationDirectory)
+    {
+        Directory.CreateDirectory(destinationDirectory);
+
+        foreach (var file in Directory.GetFiles(sourceDirectory))
+        {
+            var destinationFile = Path.Combine(destinationDirectory, Path.GetFileName(file));
+            File.Copy(file, destinationFile, overwrite: true);
+        }
+
+        foreach (var directory in Directory.GetDirectories(sourceDirectory))
+        {
+            var childDestination = Path.Combine(destinationDirectory, Path.GetFileName(directory));
+            CopyDirectory(directory, childDestination);
+        }
     }
 }

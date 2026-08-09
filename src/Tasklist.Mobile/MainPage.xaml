@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage x:Class="Tasklist.Mobile.MainPage"
+             xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             Title="SideFlow">
+    <Grid RowDefinitions="Auto,*"
+          Padding="16"
+          RowSpacing="14">
+        <ScrollView Grid.Row="0">
+            <VerticalStackLayout Spacing="12">
+                <Label Text="Mobile sync"
+                       FontSize="18"
+                       FontAttributes="Bold"
+                       TextColor="{StaticResource InkColor}" />
+
+                <Editor x:Name="PairingPayloadEditor"
+                        Placeholder="Paste the desktop pairing payload"
+                        AutoSize="TextChanges"
+                        HeightRequest="86" />
+
+                <Grid ColumnDefinitions="*,*"
+                      ColumnSpacing="10">
+                    <Button Text="Pair"
+                            Clicked="PairButton_Clicked" />
+                    <Button Grid.Column="1"
+                            Text="Sync"
+                            Clicked="SyncButton_Clicked" />
+                </Grid>
+
+                <Label x:Name="StatusLabel"
+                       Text="Ready"
+                       FontSize="13"
+                       TextColor="#64748B" />
+
+                <BoxView HeightRequest="1"
+                         Color="#E5E7EB" />
+
+                <Label Text="Projects"
+                       FontSize="16"
+                       FontAttributes="Bold"
+                       TextColor="{StaticResource InkColor}" />
+
+                <Grid ColumnDefinitions="*,Auto"
+                      ColumnSpacing="10">
+                    <Entry x:Name="ProjectEntry"
+                           Placeholder="New project" />
+                    <Button Grid.Column="1"
+                            Text="+"
+                            WidthRequest="48"
+                            Clicked="AddProjectButton_Clicked" />
+                </Grid>
+
+                <Picker x:Name="ProjectPicker"
+                        Title="Project"
+                        ItemDisplayBinding="{Binding Name}" />
+
+                <Label Text="New task"
+                       FontSize="16"
+                       FontAttributes="Bold"
+                       TextColor="{StaticResource InkColor}" />
+
+                <Entry x:Name="TaskTitleEntry"
+                       Placeholder="Task title" />
+
+                <Editor x:Name="TaskNotesEditor"
+                        Placeholder="Notes"
+                        AutoSize="TextChanges"
+                        HeightRequest="64" />
+
+                <Grid ColumnDefinitions="*,*"
+                      ColumnSpacing="10">
+                    <Picker x:Name="PriorityPicker"
+                            Title="Priority" />
+                    <DatePicker x:Name="DueDatePicker"
+                                Grid.Column="1" />
+                </Grid>
+
+                <HorizontalStackLayout Spacing="8">
+                    <CheckBox x:Name="UseDueDateCheckBox" />
+                    <Label Text="Use due date"
+                           VerticalTextAlignment="Center" />
+                </HorizontalStackLayout>
+
+                <Button Text="Add task"
+                        Clicked="AddTaskButton_Clicked" />
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <CollectionView x:Name="TasksCollection"
+                        Grid.Row="1"
+                        SelectionMode="None">
+            <CollectionView.EmptyView>
+                <Label Text="No tasks yet"
+                       HorizontalTextAlignment="Center"
+                       VerticalTextAlignment="Center"
+                       TextColor="#64748B" />
+            </CollectionView.EmptyView>
+            <CollectionView.ItemTemplate>
+                <DataTemplate>
+                    <Grid Padding="0,10"
+                          ColumnDefinitions="*,Auto,Auto"
+                          ColumnSpacing="8">
+                        <VerticalStackLayout>
+                            <Label Text="{Binding Title}"
+                                   FontSize="16"
+                                   FontAttributes="Bold"
+                                   TextColor="{StaticResource InkColor}" />
+                            <Label Text="{Binding Summary}"
+                                   FontSize="12"
+                                   TextColor="#64748B" />
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1"
+                                Text="Edit"
+                                CommandParameter="{Binding}"
+                                Clicked="EditTaskButton_Clicked" />
+                        <Button Grid.Column="2"
+                                Text="Done"
+                                CommandParameter="{Binding}"
+                                Clicked="DeleteTaskButton_Clicked" />
+                    </Grid>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+    </Grid>
+</ContentPage>
